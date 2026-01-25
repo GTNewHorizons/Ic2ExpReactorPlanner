@@ -8,6 +8,12 @@ package Ic2ExpReactorPlanner.components;
 import java.awt.Image;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.IntFunction;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import static Ic2ExpReactorPlanner.AutomationSimulator.formatNumber;
 
 /**
  * Represents some form of fuel rod (may be single, dual, or quad).
@@ -157,10 +163,14 @@ public class FuelRod extends ReactorItem {
         }
     }
 
+    protected double getHeat(int neighbors) {
+        int pulses = neighbors + 1 + rodCount / 2;
+        return heatMult * pulses * (pulses + 1);
+    }
+
     @Override
     public double generateHeat() {
-        int pulses = countNeutronNeighbors() + 1 + rodCount / 2;
-        int heat = (int) (heatMult * pulses * (pulses + 1));
+        int heat = (int) (getHeat(countNeutronNeighbors()));
         if (moxStyle && parent.isFluid() && (parent.getCurrentHeat() / parent.getMaxHeat()) > 0.5) {
             heat *= 2;
         }
@@ -175,29 +185,38 @@ public class FuelRod extends ReactorItem {
         return currentHeatGenerated;
     }
 
-    @Override
-    public double generateEnergy() {
-        int pulses = countNeutronNeighbors() + 1 + rodCount / 2;
+    protected double getEnergy(int neighbors, double moxHeatMultiplier) {
+        int pulses = neighbors + 1 + rodCount / 2;
         double energy = energyMult * pulses;
         if (GT509behavior || "GT5.09".equals(sourceMod)) {
             energy *= 2; // EUx2 if from GT5.09 or in GT5.09 mode
             if (moxStyle) {
-                energy *= (1 + 1.5 * parent.getCurrentHeat() / parent.getMaxHeat());
+                energy *= (1 + 1.5 * moxHeatMultiplier);
             }
         } else if (GTNHbehavior || "GTNH".equals(sourceMod)) {
             energy *= 10; // EUx10 if from GTNH or in GTNH mode
             if (moxStyle) {
-                energy *= (1 + 1.5 * parent.getCurrentHeat() / parent.getMaxHeat());
+                energy *= (1 + 1.5 * moxHeatMultiplier);
             }
         } else if (moxStyle) {
-            energy *= (1 + 4.0 * parent.getCurrentHeat() / parent.getMaxHeat());
+            energy *= (1 + 4.0 * moxHeatMultiplier);
         }
+        return energy;
+    }
+
+    @Override
+    public double generateEnergy() {
+        double energy = getEnergy(countNeutronNeighbors(), parent.getCurrentHeat() / parent.getMaxHeat());
         minEUGenerated = Math.min(minEUGenerated, energy);
         maxEUGenerated = Math.max(maxEUGenerated, energy);
         currentEUGenerated = energy;
         parent.addEUOutput(energy);
         applyDamage(1.0);
         return energy;
+    }
+
+    public static double convertToTick(double input) {
+        return input / 20;
     }
 
     @Override
@@ -215,5 +234,40 @@ public class FuelRod extends ReactorItem {
             }
         }
         return 0;
+    }
+
+    protected String getTooltipHeat(int neighbors, int multiplier) {
+        return formatNumber(getHeat(neighbors) * multiplier);
+    }
+
+    protected String getTooltipEnergy(int neighbors) {
+        if (!moxStyle) {
+            return formatNumber(convertToTick(getEnergy(neighbors, 0)));
+        }
+        return "[" + formatNumber(convertToTick(getEnergy(neighbors, 0))) +
+                "," +
+                formatNumber(convertToTick(getEnergy(neighbors, 1))) +
+                ")";
+    }
+
+    protected String buildTooltip(IntFunction<String> function) {
+        return IntStream.rangeClosed(0, 4).mapToObj(function).collect(Collectors.joining("/"));
+    }
+
+    @Override
+    public String[] formatTooltip() {
+        if (!moxStyle) {
+            return new String[]{
+                    formatNumber(getMaxDamage()),
+                    buildTooltip(this::getTooltipEnergy),
+                    buildTooltip(i -> getTooltipHeat(i, 1))
+            };
+        }
+        return new String[]{
+                formatNumber(getMaxDamage()),
+                buildTooltip(this::getTooltipEnergy),
+                buildTooltip(i -> getTooltipHeat(i, 1)),
+                buildTooltip(i -> getTooltipHeat(i, 2))
+        };
     }
 }
