@@ -41,12 +41,7 @@ public class GGFuelRod extends FuelRod {
     }
 
     @Override
-    protected double getEnergy(int neighbors, double moxHeatMultiplier) {
-        int pulses = neighbors + 1 + rodCount / 2;
-        double energy = energyMult * pulses * (1 + heatBonus * moxHeatMultiplier);
-        if (GTNHbehavior || "GTNH".equals(sourceMod)) {
-            energy *= 5; // EUx5 if from GTNH or in GTNH mode, no gt bonus
-        }
-        return energy;
+    protected double getHeatBonus() {
+        return this.heatBonus;
     }
 }

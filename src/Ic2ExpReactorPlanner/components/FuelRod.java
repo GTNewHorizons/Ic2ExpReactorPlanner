@@ -8,12 +8,12 @@ package Ic2ExpReactorPlanner.components;
 import java.awt.Image;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static Ic2ExpReactorPlanner.AutomationSimulator.formatNumber;
+import static Ic2ExpReactorPlanner.BundleHelper.getI18n;
 
 /**
  * Represents some form of fuel rod (may be single, dual, or quad).
@@ -28,6 +28,8 @@ public class FuelRod extends ReactorItem {
 
     private static boolean GT509behavior = false;
     private static boolean GTNHbehavior = false;
+
+    private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, -1}, {0, 1}};
 
     public static void setGT509Behavior(boolean value) {
         GT509behavior = value;
@@ -71,42 +73,37 @@ public class FuelRod extends ReactorItem {
 
     private int countNeutronNeighbors() {
         int neutronNeighbors = 0;
-        ReactorItem component = parent.getComponentAt(row + 1, col);
-        if (component != null && component.isNeutronReflector()) {
-            neutronNeighbors++;
-        }
-        component = parent.getComponentAt(row - 1, col);
-        if (component != null && component.isNeutronReflector()) {
-            neutronNeighbors++;
-        }
-        component = parent.getComponentAt(row, col - 1);
-        if (component != null && component.isNeutronReflector()) {
-            neutronNeighbors++;
-        }
-        component = parent.getComponentAt(row, col + 1);
-        if (component != null && component.isNeutronReflector()) {
-            neutronNeighbors++;
+        for (int[] dir : DIRECTIONS) {
+            ReactorItem component = parent.getComponentAt(row + dir[0], col + dir[1]);
+            if (component != null && component.isNeutronReflector()) {
+                neutronNeighbors++;
+            }
         }
         return neutronNeighbors;
     }
 
+    private int countNeutronNumberNeighbors() {
+        int neutronNumberNeighbors = 0;
+        for (int[] dir : DIRECTIONS) {
+            ReactorItem component = parent.getComponentAt(row + dir[0], col + dir[1]);
+            if (component != null && component.isNeutronReflector()) {
+                if (component instanceof FuelRod) {
+                    neutronNumberNeighbors += ((FuelRod) component).rodCount;
+                } else if (component instanceof Reflector) {
+                    neutronNumberNeighbors += this.rodCount;
+                }
+            }
+        }
+        return neutronNumberNeighbors;
+    }
+
     protected List<ReactorItem> getHeatableNeighbors() {
         List<ReactorItem> heatableNeighbors = new ArrayList<>(4);
-        ReactorItem component = parent.getComponentAt(row + 1, col);
-        if (component != null && component.isHeatAcceptor()) {
-            heatableNeighbors.add(component);
-        }
-        component = parent.getComponentAt(row - 1, col);
-        if (component != null && component.isHeatAcceptor()) {
-            heatableNeighbors.add(component);
-        }
-        component = parent.getComponentAt(row, col - 1);
-        if (component != null && component.isHeatAcceptor()) {
-            heatableNeighbors.add(component);
-        }
-        component = parent.getComponentAt(row, col + 1);
-        if (component != null && component.isHeatAcceptor()) {
-            heatableNeighbors.add(component);
+        for (int[] dir : DIRECTIONS) {
+            ReactorItem component = parent.getComponentAt(row + dir[0], col + dir[1]);
+            if (component != null && component.isHeatAcceptor()) {
+                heatableNeighbors.add(component);
+            }
         }
         return heatableNeighbors;
     }
@@ -190,33 +187,44 @@ public class FuelRod extends ReactorItem {
         double energy = energyMult * pulses;
         if (GT509behavior || "GT5.09".equals(sourceMod)) {
             energy *= 2; // EUx2 if from GT5.09 or in GT5.09 mode
-            if (moxStyle) {
-                energy *= (1 + 1.5 * moxHeatMultiplier);
-            }
-        } else if (GTNHbehavior || "GTNH".equals(sourceMod)) {
-            energy *= 10; // EUx10 if from GTNH or in GTNH mode
-            if (moxStyle) {
-                energy *= (1 + 1.5 * moxHeatMultiplier);
-            }
-        } else if (moxStyle) {
-            energy *= (1 + 4.0 * moxHeatMultiplier);
+        }
+        if (moxStyle) {
+            energy *= (1 + getHeatBonus() * moxHeatMultiplier);
         }
         return energy;
     }
 
+    protected double getGTNHEnergy(int neutronNumber, double moxHeatMultiplier) {
+        double energyMulti = this.energyMult * 10 * (1 + rodCount / 2);
+        double coefficient = (double) (energyMult * 10) /  rodCount;
+        double energy = energyMulti + coefficient * neutronNumber;
+        if (moxStyle) {
+            energy *= (1 + getHeatBonus() * moxHeatMultiplier);
+        }
+        return energy;
+    }
+
+    protected double getHeatBonus() {
+        if (GT509behavior || "GT5.09".equals(sourceMod) || GTNHbehavior || "GTNH".equals(sourceMod)) {
+            return 1.5;
+        }
+        return 4.0;
+    }
+
     @Override
     public double generateEnergy() {
-        double energy = getEnergy(countNeutronNeighbors(), parent.getCurrentHeat() / parent.getMaxHeat());
+        double energy;
+        if (GTNHbehavior || "GTNH".equals(sourceMod)) {
+            energy = getGTNHEnergy(countNeutronNumberNeighbors(), parent.getCurrentHeat() / parent.getMaxHeat());
+        } else {
+            energy = getEnergy(countNeutronNeighbors(), parent.getCurrentHeat() / parent.getMaxHeat());
+        }
         minEUGenerated = Math.min(minEUGenerated, energy);
         maxEUGenerated = Math.max(maxEUGenerated, energy);
         currentEUGenerated = energy;
         parent.addEUOutput(energy);
         applyDamage(1.0);
         return energy;
-    }
-
-    public static double convertToTick(double input) {
-        return input / 20;
     }
 
     @Override
@@ -240,7 +248,28 @@ public class FuelRod extends ReactorItem {
         return formatNumber(getHeat(neighbors) * multiplier);
     }
 
-    protected String getTooltipEnergy(int neighbors) {
+    public String getTooltipGTNHEnergy(double moxHeatMultiplier) {
+        double energyMulti = this.energyMult * 10 * (1 + rodCount / 2);
+        double coefficient = (double) (energyMult * 10) /  rodCount;
+        if (moxStyle) {
+            energyMulti *= 1 + getHeatBonus() * moxHeatMultiplier;
+            coefficient *= 1 + getHeatBonus() * moxHeatMultiplier;
+        }
+        return formatNumber(convertToTick(energyMulti)) + "+" + formatNumber(convertToTick(coefficient)) + "*" + getI18n("ComponentTooltip.NeutronNumber");
+    }
+
+    public String buildTooltipGTNHEnergy() {
+        if (!moxStyle) {
+            return getTooltipGTNHEnergy(0);
+        }
+        return "[" + getTooltipGTNHEnergy(0) + ", " + getTooltipGTNHEnergy(1) + ")";
+    }
+
+    private double convertToTick(double input) {
+        return input / 20;
+    }
+
+    protected String buildTooltipEnergy(int neighbors) {
         if (!moxStyle) {
             return formatNumber(convertToTick(getEnergy(neighbors, 0)));
         }
@@ -256,16 +285,22 @@ public class FuelRod extends ReactorItem {
 
     @Override
     public String[] formatTooltip() {
+        final String energy;
+        if (GTNHbehavior || "GTNH".equals(sourceMod)) {
+            energy = buildTooltipGTNHEnergy();
+        } else {
+            energy = buildTooltip(this::buildTooltipEnergy);
+        }
         if (!moxStyle) {
             return new String[]{
                     formatNumber(getMaxDamage()),
-                    buildTooltip(this::getTooltipEnergy),
+                    energy,
                     buildTooltip(i -> getTooltipHeat(i, 1))
             };
         }
         return new String[]{
                 formatNumber(getMaxDamage()),
-                buildTooltip(this::getTooltipEnergy),
+                energy,
                 buildTooltip(i -> getTooltipHeat(i, 1)),
                 buildTooltip(i -> getTooltipHeat(i, 2))
         };
